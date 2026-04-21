@@ -9,6 +9,10 @@
     "test": "vitest",
     "cf-typegen": "wrangler types"
   },
+  "dependencies": {
+    "aws4fetch": "^1.0.20",
+    "jose": "^6.0.10"
+  },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.12.4",
     "@types/node": "^25.6.0",

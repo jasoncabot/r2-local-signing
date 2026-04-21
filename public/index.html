@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>R2 Fine-Grained Action Scoping Demo</title>
+		<style>
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+				max-width: 900px;
+				margin: 0 auto;
+				padding: 20px;
+				line-height: 1.6;
+				background: #f5f5f5;
+			}
+			h1 {
+				color: #333;
+				border-bottom: 2px solid #f48120;
+				padding-bottom: 10px;
+			}
+			h2 {
+				color: #555;
+				margin-top: 30px;
+			}
+			.card {
+				background: white;
+				border-radius: 8px;
+				padding: 20px;
+				margin: 20px 0;
+				box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+			}
+			.credential-box {
+				background: #f8f9fa;
+				border-left: 4px solid #f48120;
+				padding: 15px;
+				margin: 10px 0;
+				font-family: monospace;
+				font-size: 12px;
+				overflow-x: auto;
+			}
+			.success {
+				border-left-color: #28a745;
+				background: #d4edda;
+			}
+			.error {
+				border-left-color: #dc3545;
+				background: #f8d7da;
+			}
+			.test-result {
+				padding: 10px;
+				margin: 10px 0;
+				border-radius: 4px;
+				font-family: monospace;
+			}
+			button {
+				background: #f48120;
+				color: white;
+				border: none;
+				padding: 12px 24px;
+				border-radius: 4px;
+				cursor: pointer;
+				font-size: 16px;
+				margin: 5px;
+			}
+			button:hover {
+				background: #e07010;
+			}
+			button:disabled {
+				background: #ccc;
+				cursor: not-allowed;
+			}
+			.code-block {
+				background: #1e1e1e;
+				color: #d4d4d4;
+				padding: 16px 18px;
+				border-radius: 4px;
+				border: 1px solid #2d2d2d;
+				overflow-x: auto;
+				white-space: pre;
+				font-family: "Consolas", "Monaco", monospace;
+				font-size: 13px;
+				line-height: 1.55;
+				tab-size: 2;
+				margin: 10px 0;
+			}
+			.code-block code {
+				display: block;
+			}
+			.code-block .comment {
+				color: #6a9955;
+			}
+			.code-block .keyword {
+				color: #569cd6;
+			}
+			.code-block .string {
+				color: #ce9178;
+			}
+			table {
+				width: 100%;
+				border-collapse: collapse;
+				margin: 15px 0;
+			}
+			th,
+			td {
+				padding: 10px;
+				text-align: left;
+				border-bottom: 1px solid #ddd;
+			}
+			th {
+				background: #f8f9fa;
+			}
+			.status {
+				display: inline-block;
+				padding: 4px 8px;
+				border-radius: 4px;
+				font-size: 12px;
+				font-weight: bold;
+			}
+			.status-allowed {
+				background: #d4edda;
+				color: #155724;
+			}
+			.status-denied {
+				background: #f8d7da;
+				color: #721c24;
+			}
+		</style>
+	</head>
+	<body>
+		<h1>R2 Fine-Grained Action Scoping Demo</h1>
+
+		<div class="card">
+			<h2>What is this?</h2>
+			<p>
+				This demo shows how to create <strong>temporary R2 credentials</strong> with fine-grained action and path scoping.
+				Instead of calling the Cloudflare API, we sign a JWT locally using your R2 secret key. This is faster and works
+				entirely at the edge.
+			</p>
+		</div>
+
+		<div class="card">
+			<h2>Test Scenarios</h2>
+			<table>
+				<tr>
+					<th>Scenario</th>
+					<th>Actions Allowed</th>
+					<th>Paths Allowed</th>
+					<th>Expected Result</th>
+				</tr>
+				<tr>
+					<td><strong>Read-only, specific prefix</strong></td>
+					<td>GetObject, HeadObject</td>
+					<td><code>public/</code></td>
+					<td>
+						<span class="status status-allowed">Can read public/</span><br /><span class="status status-denied"
+							>Cannot write or read private/</span
+						>
+					</td>
+				</tr>
+				<tr>
+					<td><strong>Write-only, specific prefix</strong></td>
+					<td>PutObject</td>
+					<td><code>uploads/</code></td>
+					<td>
+						<span class="status status-allowed">Can write uploads/</span><br /><span class="status status-denied"
+							>Cannot read anything</span
+						>
+					</td>
+				</tr>
+				<tr>
+					<td><strong>No action restrictions</strong></td>
+					<td>All (object-read-write)</td>
+					<td>Full bucket</td>
+					<td><span class="status status-allowed">Full access</span></td>
+				</tr>
+			</table>
+		</div>
+
+		<div class="card">
+			<h2>Run Tests</h2>
+			<p>Click the buttons below to run tests against your R2 bucket:</p>
+			<button id="runAllTests">Run All Tests</button>
+			<button id="clearResults">Clear Results</button>
+			<div id="testResults"></div>
+		</div>
+
+		<div class="card">
+			<h2>How It Works</h2>
+			<pre class="code-block"><code><span class="keyword">import</span> { AwsClient } <span class="keyword">from</span> <span class="string">"aws4fetch"</span>;
+
+<span class="keyword">const</span> endpoint = <span class="string">"https://&lt;account-id&gt;.r2.cloudflarestorage.com"</span>;
+
+<span class="comment">// Grant only GetObject and HeadObject -- no list access</span>
+<span class="keyword">const</span> creds = <span class="keyword">await</span> createActionScopedCredentials(
+  endpoint,
+  <span class="string">"&lt;account-id&gt;"</span>,
+  <span class="string">"&lt;access-key-id&gt;"</span>,
+  <span class="string">"&lt;secret-access-key&gt;"</span>,
+  <span class="string">"my-bucket"</span>,
+  {
+    scope: <span class="string">"object-read-only"</span>,
+    actions: [<span class="string">"GetObject"</span>, <span class="string">"HeadObject"</span>],
+    ttlSeconds: 900,
+    paths: { prefixPaths: [<span class="string">"data/"</span>] },
+  },
+);
+
+<span class="keyword">const</span> r2 = <span class="keyword">new</span> AwsClient({
+  accessKeyId: creds.accessKeyId,
+  secretAccessKey: creds.secretAccessKey,
+  sessionToken: creds.sessionToken,
+  service: <span class="string">"s3"</span>,
+});
+
+<span class="comment">// This works</span>
+<span class="keyword">const</span> obj = <span class="keyword">await</span> r2.fetch(<span class="string">`${endpoint}/my-bucket/data/file.bin`</span>);
+
+<span class="comment">// This is rejected with AccessDenied</span>
+<span class="keyword">const</span> list = <span class="keyword">await</span> r2.fetch(<span class="string">`${endpoint}/my-bucket?list-type=2&prefix=data/`</span>);</code></pre>
+		</div>
+
+		<script>
+			const API_BASE = window.location.origin;
+
+			async function runTest(name, endpoint) {
+				const resultDiv = document.createElement("div");
+				resultDiv.className = "credential-box";
+				resultDiv.innerHTML = "<strong>Running:</strong> " + name + "...";
+				document.getElementById("testResults").appendChild(resultDiv);
+
+				try {
+					const response = await fetch(API_BASE + endpoint);
+					const data = await response.json();
+
+					resultDiv.className = "test-result " + (data.success ? "success" : "error");
+					resultDiv.innerHTML =
+						"<strong>" +
+						name +
+						"</strong><br>" +
+						"Status: " +
+						(data.success ? "SUCCESS" : "FAILED") +
+						"<br>" +
+						(data.message ? "Message: " + data.message : "") +
+						(data.error ? "Error: " + data.error : "");
+				} catch (e) {
+					resultDiv.className = "test-result error";
+					resultDiv.innerHTML = "<strong>" + name + "</strong><br>Error: " + e.message;
+				}
+			}
+
+			document.getElementById("runAllTests").addEventListener("click", async () => {
+				document.getElementById("testResults").innerHTML = "";
+				await runTest("1. Read from allowed prefix (public/)", "/test/read-public");
+				await runTest("2. Read from disallowed prefix (private/)", "/test/read-private");
+				await runTest("3. Write with read-only credentials", "/test/write-public");
+				await runTest("4. Write to allowed prefix (uploads/)", "/test/write-uploads");
+				await runTest("5. Read with write-only credentials", "/test/read-uploads");
+				await runTest("6. Full access read", "/test/full-access-read");
+				await runTest("7. Full access write", "/test/full-access-write");
+			});
+
+			document.getElementById("clearResults").addEventListener("click", () => {
+				document.getElementById("testResults").innerHTML = "";
+			});
+		</script>
+	</body>
+</html>
